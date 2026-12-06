@@ -62,7 +62,9 @@ def analyse(data, bundle, ml):
             "adx": float(last["adx"]) if pd.notna(last["adx"]) else 0.0,
             "plus_di": float(last["plus_di"]), "minus_di": float(last["minus_di"]),
             "candidate": bool(last["candidate"]), "rule_signal": bool(last["signal"]),
-            "breakout": bool(last["sig_breakout"]), "prob": prob, "alert": alert,
+            "breakout": bool(last["sig_breakout"]), "kind": sb.signal_kind(last),
+            "vol3_ratio": float(last["vol3_ratio"]) if pd.notna(last["vol3_ratio"]) else 0.0,
+            "prob": prob, "alert": alert,
             "fin_mi": U.fin_volume(df) / 1e6, "stop": lv["stop"], "target": lv["target"],
             "risk_pct": lv["risk_pct"],
         })
@@ -81,9 +83,11 @@ def telegram_text(rows, n_liquid, top_n, date):
     ]
     for i, r in enumerate(alerts[:top_n], 1):
         ia = f"IA {r['prob']:.0%} | " if r["prob"] is not None else ""
+        tag = {"rompimento": "rompimento", "continuacao": "continuação", "inicio": "início de movimento"}.get(r["kind"], "")
         lines.append(
             f"{i}) <b>{r['ticker'].replace('.SA', '')}</b> R$ {r['close']:.2f} | {ia}"
-            f"RVOL {r['rvol']:.1f}x | ADX {r['adx']:.0f}\n"
+            f"RVOL {r['rvol']:.1f}x | vol3d {r['vol3_ratio']:.1f}x | ADX {r['adx']:.0f}"
+            f"{' | ' + tag if tag else ''}\n"
             f"    🛑 {r['stop']:.2f} (-{r['risk_pct']:.1f}%)  🎯 {r['target']:.2f}"
         )
     if not alerts:

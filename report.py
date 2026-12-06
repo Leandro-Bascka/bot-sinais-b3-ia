@@ -111,6 +111,7 @@ def stats_table(res: pd.DataFrame) -> str:
         + line("Todos", res)
         + line("Rompimento", res[res["tipo"] == "rompimento"])
         + line("Continuacao", res[res["tipo"] == "continuacao"])
+        + line("Inicio de movimento", res[res["tipo"] == "inicio"])
         + "</table>"
     )
 
@@ -119,7 +120,9 @@ def ticker_section(t: str, d: pd.DataFrame, row: dict, allres: pd.DataFrame) -> 
     prob = "sem modelo" if row["prob"] is None else f"{row['prob']:.0%}"
     cards = [
         ("Data", f"{row['data']:%d/%m/%Y}"), ("Fechamento", f"R$ {row['close']:.2f}"),
-        ("IA (prob.)", prob), ("RVOL", f"{row['rvol']:.2f}x"), ("ADX", f"{row['adx']:.1f}"),
+        ("Tipo", sb.KIND_LABEL.get(row["kind"], row["kind"])),
+        ("IA (prob.)", prob), ("RVOL", f"{row['rvol']:.2f}x"), ("Volume 3d", f"{row['vol3_ratio']:.2f}x"),
+        ("ADX", f"{row['adx']:.1f}"),
         ("+DI / -DI", f"{row['plus_di']:.0f} / {row['minus_di']:.0f}"),
         ("Stop", f"{row['stop']:.2f} (-{row['risk_pct']:.1f}%)"), ("Alvo 2R", f"{row['target']:.2f}"),
         ("Liquidez", f"R$ {row['fin_mi']:.0f} mi/dia"),

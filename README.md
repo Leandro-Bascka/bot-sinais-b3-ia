@@ -28,6 +28,24 @@ Mais **uma** de: **rompimento** (estava abaixo da EMA34 nos 3 candles anteriores
 **continuacao** (2 fechamentos crescentes e EMA34 subindo).
 Saida sugerida: stop = fechamento - 1.5 x ATR; alvos 2R e 3R. Parametros no dicionario `P` de `signal_bot.py`.
 
+## Gatilho de INICIO DE MOVIMENTO (volume e preco comecando a subir)
+
+Pega o movimento mais cedo, sem exigir um candle de volume gigante nem ADX alto. Todas verdadeiras:
+
+| Condicao | Padrao (`P` em `signal_bot.py`) |
+|---|---|
+| Volume subindo: media dos 3 ultimos dias >= 1.2x a media dos 20 anteriores, e maior que 3 dias atras | `early_vol3_min` |
+| Preco subindo: candle verde, +1% em 3 candles, fechamento na metade de cima | `early_min_gain` |
+| Perto da EMA34: acima de 99% dela (pode estar prestes a romper) | `early_ema_tol` |
+| Nao esticado: ate 2.5 ATR acima da EMA34 | `early_max_ext_atr` |
+| Acumulacao: volume dos dias de alta / dias de baixa (10 dias) >= 1.3 | `early_updown_min` |
+| Forca compradora crescendo: +DI maior que 3 dias atras | - |
+
+Se o candle ja for rompimento ou continuacao, o sinal fica com esse nome. Desligue com `"use_early": False`.
+O alerta mostra o tipo e o **volume dos 3 dias** (`vol3d`); o relatorio mostra o desempenho de cada tipo separado.
+**Compare os tipos no backtest com dados reais** antes de decidir quais usar: sinais mais cedo ganham tempo,
+mas tambem tem mais falsos positivos. Para menos sinais, suba `early_vol3_min` (1.3 a 1.5) e `early_updown_min`.
+
 ## Filtro de liquidez
 
 So entram ativos com **volume financeiro mediano >= R$ 5 mi/dia** (ultimos 60 candles) e historico

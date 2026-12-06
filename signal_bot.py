@@ -36,7 +36,32 @@ P = {
     "rr_target": 2.0,        # alvo = 2R
     "max_hold": 10,          # backtest: saida a mercado apos N candles
     "cand_rvol_min": 1.2,    # IA: candidato = candle verde acima da EMA34 com RVOL >= 1.2
+    # --- gatilho "INICIO DE MOVIMENTO" (volume e preco comecando a subir) ---
+    "use_early": True,       # False = desliga este gatilho
+    "early_vol3_min": 1.2,   # media do volume dos 3 ultimos dias >= 1.2x a media dos 20 anteriores
+    "early_min_gain": 0.01,  # preco subiu pelo menos 1% nos ultimos 3 candles
+    "early_ema_tol": 0.99,   # fechamento acima de 99% da EMA34 (pode estar prestes a romper)
+    "early_max_ext_atr": 2.5,  # nao esticado: ate 2.5 ATR acima da EMA34
+    "early_updown_min": 1.3,   # volume dos dias de alta / dias de baixa (10 dias) >= 1.3 (acumulacao)
 }
+
+KIND_LABEL = {
+    "rompimento": "Rompimento da EMA34 com volume",
+    "continuacao": "Continuacao de alta com volume",
+    "inicio": "Inicio de movimento (volume e preco subindo)",
+    "candidato": "Alta com volume acima da EMA34",
+}
+
+
+def signal_kind(row) -> str:
+    """Classifica o sinal de um candle (prioridade: rompimento > continuacao > inicio)."""
+    if row["sig_breakout"]:
+        return "rompimento"
+    if row["sig_continuation"]:
+        return "continuacao"
+    if row["sig_early"]:
+        return "inicio"
+    return "candidato"
 BRT = ZoneInfo("America/Sao_Paulo")
 
 
@@ -69,6 +94,14 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
     d["plus_di"], d["minus_di"] = plus_di, minus_di
     d["adx"] = dx.ewm(alpha=a, adjust=False).mean()
+
+    # volume subindo: media dos 3 ultimos dias vs media dos 20 dias anteriores a esses 3
+    d["vol3"] = v.rolling(3).mean()
+    d["vol3_ratio"] = d["vol3"] / v.rolling(P["vol_window"]).mean().shift(3)
+    # acumulacao: volume dos dias de alta / volume dos dias de baixa (10 candles)
+    up_vol = v.where(c > prev_c, 0.0).rolling(10).sum()
+    dn_vol = v.where(c < prev_c, 0.0).rolling(10).sum()
+    d["updown_vol"] = (up_vol / dn_vol.replace(0, np.nan)).clip(upper=10)
     return d
 
 
@@ -101,10 +134,31 @@ def add_signals(d: pd.DataFrame) -> pd.DataFrame:
 
     d["sig_breakout"] = breakout.fillna(False)
     d["sig_continuation"] = continuation.fillna(False)
-    d["signal"] = d["sig_breakout"] | d["sig_continuation"]
+
+    # C) INICIO DE MOVIMENTO: volume crescendo + preco subindo, ainda perto da EMA34.
+    #    Pega o movimento mais cedo que A/B (nao exige candle de volume gigante nem ADX alto).
+    vol_up = (d["vol3_ratio"] >= P["early_vol3_min"]) & (d["vol3"] > d["vol3"].shift(3))
+    price_up = (
+        green
+        & ((c / c.shift(3) - 1) >= P["early_min_gain"])
+        & (d["close_pos"] >= 0.5)
+        & (c > d["ema_fast"] * P["early_ema_tol"])
+    )
+    not_extended = (c - d["ema_fast"]) <= P["early_max_ext_atr"] * d["atr"]
+    accumulation = d["updown_vol"] >= P["early_updown_min"]
+    momentum = d["plus_di"] > d["plus_di"].shift(3)       # forca compradora crescendo
+    early = vol_up & price_up & not_extended & accumulation & momentum
+    if P["use_ema200_filter"]:
+        early &= c > d["ema_trend"]
+    if not P["use_early"]:
+        early &= False
+    early = early & ~breakout & ~continuation
+
+    d["sig_early"] = early.fillna(False)
+    d["signal"] = d["sig_breakout"] | d["sig_continuation"] | d["sig_early"]
 
     # candidato (mais amplo que o sinal): a IA decide quais valem a pena
-    d["candidate"] = (green & above & (d["rvol"] >= P["cand_rvol_min"])).fillna(False)
+    d["candidate"] = ((green & above & (d["rvol"] >= P["cand_rvol_min"])) | d["sig_early"]).fillna(False)
     return d
 
 
@@ -195,7 +249,7 @@ def backtest(d: pd.DataFrame, col: str = "signal") -> pd.DataFrame:
             r_result = (float(d.iloc[last]["Close"]) - entry) / risk
         rows.append({
             "data": idx[i].date(),
-            "tipo": "rompimento" if sig["sig_breakout"] else "continuacao",
+            "tipo": signal_kind(sig),
             "entrada": round(entry, 2),
             "saida": exit_reason,
             "R": round(r_result, 2),
@@ -241,7 +295,7 @@ def run_live(tickers):
         if last.name.date() != today and not force:
             print(f"{t}: ultimo candle e {last.name.date()} (nao e hoje; feriado/pregao fechado). Pulando.")
             continue
-        kind = "Rompimento da EMA34 com volume" if last["sig_breakout"] else "Alta com volume acima da EMA34"
+        kind = KIND_LABEL[signal_kind(last)]
 
         if bundle is not None:
             if not last["candidate"]:

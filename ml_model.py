@@ -37,7 +37,7 @@ FALLBACK_UNIVERSE = [
 FEATURES = [
     "rvol", "adx", "di_diff", "close_pos", "dist_ema34", "dist_ema200",
     "atr_pct", "ema_slope5", "ret5", "ret20", "body_pct", "gap",
-    "is_breakout", "ema_stack",
+    "is_breakout", "ema_stack", "is_early", "vol3_ratio", "updown_vol", "di_slope3",
 ]
 
 
@@ -60,6 +60,10 @@ def build_features(d: pd.DataFrame) -> pd.DataFrame:
     f["gap"] = d["Open"] / c.shift(1) - 1
     f["is_breakout"] = d["sig_breakout"].astype(int)
     f["ema_stack"] = (d["ema_fast"] > d["ema_trend"]).astype(int)
+    f["is_early"] = d["sig_early"].astype(int)
+    f["vol3_ratio"] = d["vol3_ratio"]
+    f["updown_vol"] = d["updown_vol"]
+    f["di_slope3"] = d["plus_di"] - d["plus_di"].shift(3)
     return f[FEATURES]
 
 

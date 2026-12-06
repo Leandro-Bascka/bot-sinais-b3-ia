@@ -178,9 +178,14 @@ def ia_section(bundle) -> str:
         return ("<section><h2>IA</h2><p class='muted'>Modelo ainda nao treinado "
                 "(rode o workflow &quot;Retreinar IA&quot;). O bot esta usando so as regras.</p></section>")
     s = bundle["summary"]
-    melhorou = s["R_filtrado"] > s["R_base"]
-    veredito = ("<p class='ok'>Fora da amostra, o filtro de IA ficou melhor que as regras.</p>" if melhorou else
-                "<p class='bad'>Fora da amostra, o filtro de IA NAO melhorou o resultado. Nao confie nele.</p>")
+    auc = s.get("auc_medio")
+    auc_txt = f" AUC medio: {auc:.3f}." if auc is not None else ""
+    veredito = (
+        f"<p class='ok'>IA validada fora da amostra: o bot a usa como filtro.{auc_txt}</p>"
+        if bundle.get("useful", False) else
+        f"<p class='bad'>IA NAO validada: nao melhorou o resultado fora da amostra. "
+        f"O bot a ignora e usa so as regras.{auc_txt}</p>"
+    )
     rows = "".join(
         f"<tr><td>{f['fold']}</td><td>{f['periodo']}</td><td>{f['n_teste']}</td>"
         f"<td>{f['acerto_base']:.0%}</td><td>{f['R_base']:.2f}</td><td>{f['AUC']:.2f}</td></tr>"
@@ -216,6 +221,13 @@ def build_report(rows, frames, bundle, allres, ml, ref):
     alerts = [r for r in rows if r["alert"]]
     n_cand = sum(r["candidate"] for r in rows)
     modo = "IA + regras" if bundle is not None else "somente regras"
+    # a secao da IA mostra o modelo mesmo quando o bot o ignora (nao validado)
+    ia_info = bundle
+    if ml is not None:
+        try:
+            ia_info = ml.load_model(require_useful=False)
+        except Exception:
+            pass
 
     resumo = (
         f"<div class='cards'>"
@@ -240,7 +252,7 @@ def build_report(rows, frames, bundle, allres, ml, ref):
         "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Relatorio de sinais B3</title>"
         f"<style>{CSS}</style></head><body><h1>Relatorio de sinais B3</h1>"
         f"<p class='muted'>Gerado em {now} (Brasilia)</p>{resumo}"
-        f"{''.join(charts)}{ranking_section(rows)}{global_section(allres)}{ia_section(bundle)}"
+        f"{''.join(charts)}{ranking_section(rows)}{global_section(allres)}{ia_section(ia_info)}"
         "<footer>Ferramenta de apoio a decisao. Nao e recomendacao de investimento. "
         "Backtest sem corretagem, emolumentos e slippage; resultado passado nao garante futuro.</footer>"
         "</body></html>"

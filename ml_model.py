@@ -153,12 +153,23 @@ def train_and_save(tickers):
         f"\nCom IA : acerto {s['acerto_filtrado']:.0%} | R medio {s['R_filtrado']:.2f} "
         f"({s['n_selecionados']} trades, prob >= {s['threshold']:.2f})"
     )
-    if not (s["R_filtrado"] > s["R_base"]):
-        print("ATENCAO: o filtro de IA nao melhorou o resultado fora da amostra. Nao confie nele.")
+    # a IA so e usada pelo bot se passar na validacao fora da amostra
+    auc_mean = float(folds["AUC"].mean())
+    useful = bool(
+        auc_mean >= 0.54
+        and s["R_filtrado"] > s["R_base"]
+        and s["acerto_filtrado"] > s["acerto_base"]
+    )
+    s["auc_medio"] = auc_mean
+    print(f"\nAUC medio: {auc_mean:.3f} (0.50 = sem poder preditivo; o bot exige >= 0.54)")
+    if useful:
+        print("IA VALIDADA: o bot vai usa-la como filtro.")
+    else:
+        print("IA NAO VALIDADA: nao melhorou o resultado fora da amostra. O bot vai ignora-la e usar so as regras.")
 
     model = make_model().fit(ds[FEATURES], ds["y"])
     joblib.dump({
-        "model": model, "features": FEATURES, "threshold": s["threshold"], "summary": s,
+        "model": model, "features": FEATURES, "threshold": s["threshold"], "summary": s, "useful": useful,
         "folds": folds.to_dict("records"), "n_samples": len(ds),
         "trained_at": pd.Timestamp.now().strftime("%d/%m/%Y %H:%M"),
     }, MODEL_PATH)
@@ -166,8 +177,16 @@ def train_and_save(tickers):
     return s
 
 
-def load_model():
-    return joblib.load(MODEL_PATH) if os.path.exists(MODEL_PATH) else None
+def load_model(require_useful=True):
+    """Carrega o modelo. Por padrao devolve None se a IA nao passou na validacao
+    (o bot usa so as regras). FORCE_ML=1 ignora essa trava."""
+    if not os.path.exists(MODEL_PATH):
+        return None
+    b = joblib.load(MODEL_PATH)
+    if require_useful and not b.get("useful", False) and os.getenv("FORCE_ML") != "1":
+        print("IA treinada, mas nao validada fora da amostra: ignorada (usando so as regras).")
+        return None
+    return b
 
 
 def score_last(bundle, d: pd.DataFrame):

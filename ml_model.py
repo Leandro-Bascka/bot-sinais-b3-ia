@@ -5,7 +5,7 @@ costumam dar certo e estima a probabilidade de sucesso de cada novo sinal.
 Uso:
   python ml_model.py            # baixa dados, valida (walk-forward), treina e salva model.joblib
 Variaveis de ambiente:
-  TICKERS_TRAIN="PETR4.SA,VALE3.SA,..."  (padrao: lista UNIVERSE abaixo)
+  TICKERS_TRAIN="PETR4.SA,VALE3.SA,..."  (padrao: tickers.txt, so ativos liquidos)
   MODEL_PATH=model.joblib
 Aviso: ferramenta de apoio a decisao. Nao e recomendacao de investimento.
 """
@@ -19,13 +19,14 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_auc_score
 
 import signal_bot as sb
+import universe as U
 
 MODEL_PATH = os.getenv("MODEL_PATH", "model.joblib")
 WARMUP = 200          # descarta os primeiros candles (EMA200 ainda instavel)
 PURGE_DAYS = 20       # separa treino/teste para o rotulo nao "vazar" para o futuro
 TOP_QUANTILE = 0.75   # so avisa nos ~25% de maior probabilidade (fora da amostra)
 
-UNIVERSE = [
+FALLBACK_UNIVERSE = [
     "PETR4.SA", "PETR3.SA", "VALE3.SA", "ITUB4.SA", "BBDC4.SA", "BBAS3.SA",
     "B3SA3.SA", "ABEV3.SA", "WEGE3.SA", "SUZB3.SA", "RENT3.SA", "GGBR4.SA",
     "CSNA3.SA", "USIM5.SA", "PRIO3.SA", "RAIL3.SA", "ELET3.SA", "EQTL3.SA",
@@ -63,14 +64,15 @@ def build_features(d: pd.DataFrame) -> pd.DataFrame:
 
 
 # ------------------------------- DATASET ----------------------------------
-def build_dataset(tickers, period="8y") -> pd.DataFrame:
-    parts = []
-    for t in tickers:
-        try:
-            df = sb.load_data(t, period)
-        except Exception as e:  # ativo sem dados: segue em frente
-            print(f"[skip] {t}: {e}")
+def build_dataset(tickers=None, period="8y") -> pd.DataFrame:
+    tickers = tickers or U.read_tickers() or FALLBACK_UNIVERSE
+    print(f"{len(tickers)} tickers. Baixando {period} de historico em lotes...")
+    data = U.download_many(tickers, period)
+    parts, n_ok = [], 0
+    for t, df in data.items():
+        if not U.is_liquid(df, min_bars=WARMUP + 100):   # ignora ilíquidos e historico curto
             continue
+        n_ok += 1
         d = sb.add_signals(sb.add_indicators(df)).iloc[WARMUP:]
         res = sb.backtest(d, "candidate")
         if res.empty:
@@ -80,7 +82,7 @@ def build_dataset(tickers, period="8y") -> pd.DataFrame:
         part = pd.concat([res[["data", "R"]].reset_index(drop=True), X], axis=1)
         part["ticker"] = t
         parts.append(part)
-        print(f"{t}: {len(res)} candidatos")
+    print(f"Ativos com dados: {len(data)} | liquidos usados no treino: {n_ok}")
     if not parts:
         raise RuntimeError("Nenhum dado de treino foi gerado.")
     ds = pd.concat(parts).replace([np.inf, -np.inf], np.nan).dropna()
@@ -151,7 +153,11 @@ def train_and_save(tickers):
         print("ATENCAO: o filtro de IA nao melhorou o resultado fora da amostra. Nao confie nele.")
 
     model = make_model().fit(ds[FEATURES], ds["y"])
-    joblib.dump({"model": model, "features": FEATURES, "threshold": s["threshold"], "summary": s}, MODEL_PATH)
+    joblib.dump({
+        "model": model, "features": FEATURES, "threshold": s["threshold"], "summary": s,
+        "folds": folds.to_dict("records"), "n_samples": len(ds),
+        "trained_at": pd.Timestamp.now().strftime("%d/%m/%Y %H:%M"),
+    }, MODEL_PATH)
     print(f"\nModelo salvo em {MODEL_PATH}")
     return s
 
@@ -170,6 +176,6 @@ def score_last(bundle, d: pd.DataFrame):
 
 if __name__ == "__main__":
     tk = os.getenv("TICKERS_TRAIN")
-    tickers = [t.strip() for t in tk.split(",")] if tk else UNIVERSE
+    tickers = U.normalize(tk.split(",")) if tk else None   # None = usa tickers.txt
     train_and_save(tickers)
     sys.exit(0)

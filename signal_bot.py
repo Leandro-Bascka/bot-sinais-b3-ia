@@ -134,16 +134,20 @@ def load_data(ticker: str, period="3y") -> pd.DataFrame:
 
 # ------------------------------ TELEGRAM ----------------------------------
 def send_telegram(text: str) -> None:
-    token, chat = os.getenv("TELEGRAM_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
-    if not token or not chat:
+    token = os.getenv("TELEGRAM_TOKEN")
+    # aceita varios destinos separados por virgula (ex.: "123456789,-1001234567890")
+    chats = [c.strip() for c in os.getenv("TELEGRAM_CHAT_ID", "").split(",") if c.strip()]
+    if not token or not chats:
         print("[aviso] TELEGRAM_TOKEN/TELEGRAM_CHAT_ID nao definidos. Mensagem:\n" + text)
         return
-    r = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={"chat_id": chat, "text": text, "parse_mode": "HTML"},
-        timeout=30,
-    )
-    r.raise_for_status()
+    for chat in chats:
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat, "text": text, "parse_mode": "HTML"},
+            timeout=30,
+        )
+        if not r.ok:  # nao usa raise_for_status: o erro incluiria a URL com o token
+            print(f"[erro] Telegram (destino {chat}): HTTP {r.status_code} - {r.text[:200]}")
 
 
 def format_message(ticker: str, row, kind: str, prob=None) -> str:

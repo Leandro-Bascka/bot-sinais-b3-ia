@@ -1,103 +1,90 @@
-# Bot de sinais de compra (B3) com alerta no Telegram
+# Scanner de sinais da B3 + IA + Telegram + relatorio
 
-Gatilho: candle verde forte, com **volume relativo alto**, fechando **acima da EMA34**
-(rompimento recente ou continuacao de alta), confirmado por **ADX** e **+DI > -DI**.
-Roda de graca no **GitHub Actions** todo dia util apos o fechamento da B3 e avisa no **Telegram**.
+Varre **todas as acoes da lista `tickers.txt`** (com filtro de liquidez) todo dia util apos o fechamento,
+procura candle verde forte com **volume relativo alto** acima da **EMA34**, filtra com **IA** (opcional),
+avisa no **Telegram** e publica um **relatorio com graficos**.
 
-## Regras do gatilho
+> Ferramenta de apoio a decisao. Nao e recomendacao de investimento. Use sempre stop.
 
-Todas precisam ser verdadeiras no ultimo candle diario:
+## Arquivos
 
-| Condicao | Padrao |
+| Arquivo | Funcao |
 |---|---|
-| Candle de alta (fechou > abriu) | sim |
-| Fechamento acima da EMA34 | sim |
-| Fechamento no terco superior do candle | (close-low)/(high-low) >= 0.70 |
-| Volume relativo (vol / media 20 anteriores) | >= 1.5 |
-| ADX | >= 20 |
-| Direcao | +DI > -DI |
+| `tickers.txt` | Lista de ativos (edite a vontade) |
+| `universe.py` | Download em lotes (Yahoo) e filtro de liquidez |
+| `signal_bot.py` | Indicadores, gatilho, backtest e envio ao Telegram (tambem roda um ativo so) |
+| `scan.py` | Varredura diaria: ranking, alerta consolidado, relatorio |
+| `ml_model.py` | IA: treino, validacao walk-forward e predicao |
+| `report.py` | Relatorio HTML com graficos |
+| `.github/workflows/signal.yml` | Roda `scan.py` de segunda a sexta, 18:30 (Brasilia) |
+| `.github/workflows/train.yml` | Retreina a IA aos sabados e salva `model.joblib` |
 
-Mais **uma** de:
-- **Rompimento**: nos 3 candles anteriores o preco estava abaixo da EMA34.
-- **Continuacao**: 2 fechamentos crescentes e EMA34 subindo.
+## O gatilho (regras)
 
-Saida sugerida: **stop** = fechamento - 1.5 x ATR; **alvos** 2R e 3R.
-Todos os parametros ficam no dicionario `P` no topo de `signal_bot.py`.
+No ultimo candle diario, todas verdadeiras:
+candle verde; fechamento acima da EMA34; fechamento no terco superior do candle (>= 0.70);
+volume relativo >= 1.5 (volume / media dos 20 anteriores); ADX >= 20; +DI > -DI.
+Mais **uma** de: **rompimento** (estava abaixo da EMA34 nos 3 candles anteriores) ou
+**continuacao** (2 fechamentos crescentes e EMA34 subindo).
+Saida sugerida: stop = fechamento - 1.5 x ATR; alvos 2R e 3R. Parametros no dicionario `P` de `signal_bot.py`.
+
+## Filtro de liquidez
+
+So entram ativos com **volume financeiro mediano >= R$ 5 mi/dia** (ultimos 60 candles) e historico
+suficiente para a EMA200. Ajuste com `MIN_FIN_VOL` (no `signal.yml`). Ativos parados ha mais de 5 dias
+ou sem dados no Yahoo sao ignorados automaticamente.
+
+## IA (opcional)
+
+Filtro de probabilidade sobre os **candidatos** (candle verde, acima da EMA34, RVOL >= 1.2).
+Treina com todos os ativos liquidos da lista, valida em **walk-forward** (treina no passado, testa no futuro)
+e compara "sem IA" x "com IA". So avisa quando a probabilidade passa do limiar (percentil 75 fora da amostra;
+mude com `ML_THRESHOLD`). Sem `model.joblib`, o bot usa so as regras.
+
+Se "Com IA" nao ficar claramente melhor que "Sem IA" em varios periodos, **nao confie na IA**.
+AUC perto de 0.50 = o modelo nao distingue bons de maus sinais.
 
 ## Passo a passo
 
-### 1) Criar o bot no Telegram
-1. No Telegram, abra o **@BotFather** e envie `/newbot`. Guarde o **token**.
-2. Abra uma conversa com o seu bot e envie qualquer mensagem (ex.: "oi").
-3. Descubra seu **chat id** abrindo no navegador:
-   `https://api.telegram.org/bot<SEU_TOKEN>/getUpdates`
-   e copie o numero em `"chat":{"id": ...}`.
+### 1) Telegram
+1. @BotFather > `/newbot`: guarde o **token**.
+2. **Privado**: mande "oi" ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates` para ver `"chat":{"id": ...}`.
+3. **Canal/grupo** (ex.: Opcoes_LB): adicione o bot (no canal, como **admin** so com "Publicar mensagens"),
+   poste algo e use o mesmo `getUpdates`: o id e um numero negativo (`-100...`). Canal publico aceita `@usuario`.
+4. Varios destinos: separe por virgula, ex.: `123456789,-1001234567890`.
 
-### 2) Subir no GitHub
-1. Crie um repositorio (pode ser privado).
-2. Envie estes arquivos mantendo esta estrutura:
-   ```
-   signal_bot.py
-   ml_model.py
-   requirements.txt
-   README.md
-   .github/workflows/signal.yml
-   .github/workflows/train.yml
-   ```
-3. Em **Settings > Secrets and variables > Actions > New repository secret**, crie:
-   - `TELEGRAM_TOKEN`
-   - `TELEGRAM_CHAT_ID`
+### 2) GitHub
+1. Suba todos os arquivos mantendo a estrutura (a pasta `.github/workflows` com os dois `.yml`).
+2. **Settings > Secrets and variables > Actions**: crie `TELEGRAM_TOKEN` e `TELEGRAM_CHAT_ID`.
+   Nunca coloque o token em arquivo, print ou chat. Se vazar: `/revoke` no @BotFather.
+3. **Actions > Retreinar IA > Run workflow** (gera o `model.joblib`; leva alguns minutos).
+4. **Actions > Varredura diaria B3 > Run workflow** (execucao manual roda mesmo fora do pregao).
 
-### 3) Testar
-- Aba **Actions** > "Sinal diario B3" > **Run workflow**.
-- Para testar so a conexao, rode localmente: `python signal_bot.py --test-telegram`.
+### 3) Ver o relatorio (graficos e analises)
+- **Sempre funciona**: Actions > clique na execucao > secao **Artifacts** > baixe `relatorio` (zip) e abra `index.html`.
+- **Link permanente (GitHub Pages)**: Settings > Pages > **Source: GitHub Actions**. Depois da proxima execucao,
+  o link aparece no job **pages** e na mensagem do Telegram. Atencao: Pages em repositorio **privado**
+  exige plano pago do GitHub; em repositorio publico e gratis, mas o relatorio fica visivel a qualquer pessoa.
 
-### 4) Validar antes de confiar (importante)
+## Uso local / Colab
+
 ```bash
 pip install -r requirements.txt
-python signal_bot.py --backtest
-```
-Mostra os sinais historicos, taxa de acerto, R medio e R total. Ajuste os
-parametros e compare. Cuidado com overfitting: nao otimize ate o resultado ficar perfeito.
-
-## Varios ativos
-No workflow, altere `TICKERS: "PETR4.SA,VALE3.SA,ITUB4.SA"`.
-
-## Observacoes
-- Dados via Yahoo Finance (yfinance): gratuitos, podem ter atraso e falhas. Confira no seu grafico antes de operar.
-- O agendamento do GitHub pode atrasar alguns minutos. Em feriado de B3 o bot detecta que nao ha candle do dia e nao envia nada.
-- O backtest nao inclui corretagem, emolumentos nem slippage.
-- Isto e uma ferramenta de apoio. Nao e recomendacao de investimento; use sempre stop.
-
-## Camada de IA (opcional)
-
-A IA funciona como **filtro**: o bot continua achando candidatos (candle verde, acima da EMA34,
-RVOL >= 1.2) e o modelo estima a **probabilidade de o trade dar lucro** (alvo 2R antes do stop, ate 10 candles).
-So avisa no Telegram se a probabilidade passar do limiar.
-
-Como funciona (`ml_model.py`):
-- **Dados**: ~30 acoes liquidas da B3 (lista `UNIVERSE`), 8 anos de candles diarios. Mais ativos = mais amostras.
-- **Variaveis**: RVOL, ADX, +DI-DI, posicao do fechamento, distancia da EMA34/EMA200, ATR%, inclinacao da EMA, retornos de 5 e 20 dias, corpo, gap, se foi rompimento.
-- **Modelo**: gradient boosting raso (scikit-learn), com regularizacao para reduzir overfitting.
-- **Validacao**: walk-forward (treina no passado, testa no futuro, com purge de 20 dias). Compara "sem IA" x "com IA" fora da amostra.
-- **Limiar**: percentil 75 das probabilidades fora da amostra (so os ~25% melhores). Pode trocar com `ML_THRESHOLD=0.60`.
-
-```bash
-python ml_model.py          # valida, treina e gera model.joblib
-python signal_bot.py        # usa o modelo automaticamente se model.joblib existir
-USE_ML=0 python signal_bot.py   # forca so as regras
+python signal_bot.py --backtest   # regras em um ativo (TICKERS=PETR4.SA)
+python ml_model.py                # treina a IA com a lista e mostra a validacao
+python scan.py --report           # varre, avisa e gera docs/index.html
+FORCE=1 python scan.py --report   # ignora a checagem de "candle de hoje"
 ```
 
-**Treino automatico**: o workflow `train.yml` retreina todo sabado e commita o `model.joblib`
-no repositorio (o `signal.yml` usa esse arquivo). Para o primeiro modelo, rode **Actions > Retreinar IA > Run workflow**
-ou rode `python ml_model.py` localmente e suba o `model.joblib`.
+Variaveis: `MIN_FIN_VOL`, `TOP_N`, `ML_THRESHOLD`, `FORCE`, `SEND_EMPTY=1` (avisa tambem sem sinais),
+`SEND_TELEGRAM=0`, `USE_ML=0`, `MAX_CHARTS`, `RANK_ROWS`.
 
-**Como ler o resultado do treino**: se o bloco "Com IA" nao ficar claramente melhor que "Sem IA"
-(acerto e R medio) em varios folds, a IA nao esta agregando e o bot deve ser usado so com as regras.
-AUC perto de 0.50 significa que o modelo nao distingue bons de maus sinais.
-Se o historico real mostrar vantagem, acompanhe em operacao simulada antes de usar dinheiro.
+## Cuidados
 
-## Proximos passos
-- Filtro opcional de EMA200: `use_ema200_filter: True`.
-- Ajustar a lista `UNIVERSE`, o alvo (2R) e o prazo (10 candles) e comparar no walk-forward.
-- Testar candles de 60 minutos (mais amostras), com dados de uma fonte que ofereca intradiario.
+- Dados do Yahoo Finance: gratuitos, com atraso e falhas ocasionais, principalmente em ativos menos negociados.
+  Confira no seu grafico antes de operar.
+- Backtest sem corretagem, emolumentos e slippage; a lista atual nao inclui empresas que sairam da bolsa
+  (vies de sobrevivencia), entao o resultado tende a ser otimista.
+- `tickers.txt` nao e a lista oficial completa da B3: foi montada manualmente. Ticker que mudou ou deixou de
+  existir e descartado sozinho; acrescente novos quando quiser.
+- O agendamento do GitHub pode atrasar alguns minutos. Em feriado nao ha candle do dia e nada e enviado.

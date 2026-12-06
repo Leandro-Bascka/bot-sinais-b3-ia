@@ -1,0 +1,28 @@
+name: Sinal diario B3
+
+on:
+  schedule:
+    # 21:30 UTC = 18:30 em Brasilia (apos o fechamento da B3), segunda a sexta
+    - cron: "30 21 * * 1-5"
+  workflow_dispatch:   # permite rodar manualmente pela aba Actions
+
+jobs:
+  sinal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Checar sinal e avisar no Telegram
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TICKERS: "PETR4.SA"
+        run: python signal_bot.py

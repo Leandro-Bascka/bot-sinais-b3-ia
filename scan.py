@@ -114,9 +114,11 @@ def run_scan(make_report=False):
 
     ref = max(df.index[-1] for df in data.values())
     today = datetime.now(sb.BRT).date()
-    if ref.date() != today and os.getenv("FORCE") != "1":
-        print(f"Ultimo candle do mercado e {ref.date()} (nao e hoje; feriado/pregao fechado). Pulando.")
-        return None
+    # Fora de pregao (feriado/fim de semana/execucao antes do fechamento): nao envia alerta
+    # (evita repetir o sinal de ontem), mas o relatorio continua sendo gerado e publicado.
+    send_alerts = ref.date() == today or os.getenv("FORCE") == "1"
+    if not send_alerts:
+        print(f"Ultimo candle do mercado e {ref.date()} (nao e hoje). Sem alerta no Telegram; relatorio sera gerado.")
 
     ml, bundle = None, None
     if os.getenv("USE_ML", "1") == "1":
@@ -137,7 +139,7 @@ def run_scan(make_report=False):
     os.makedirs("docs", exist_ok=True)
     pd.DataFrame(rows).to_csv("docs/scan.csv", index=False)
 
-    if os.getenv("SEND_TELEGRAM", "1") == "1" and (n_alert or os.getenv("SEND_EMPTY") == "1"):
+    if send_alerts and os.getenv("SEND_TELEGRAM", "1") == "1" and (n_alert or os.getenv("SEND_EMPTY") == "1"):
         sb.send_telegram(telegram_text(rows, len(rows), int(os.getenv("TOP_N", "8")), ref))
 
     if make_report:

@@ -15,6 +15,8 @@ jobs:
   varredura:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      has_report: ${{ steps.check.outputs.has_report }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +39,12 @@ jobs:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: python scan.py --report
 
+      - name: Verificar se o relatorio foi gerado
+        id: check
+        if: always()
+        run: |
+          if [ -f docs/index.html ]; then echo "has_report=true" >> "$GITHUB_OUTPUT"; else echo "has_report=false" >> "$GITHUB_OUTPUT"; fi
+
       # Sempre disponivel: baixe o zip "relatorio" na pagina da execucao (secao Artifacts)
       - uses: actions/upload-artifact@v4
         with:
@@ -46,12 +54,13 @@ jobs:
 
       # Publicacao no GitHub Pages (opcional; veja o README)
       - uses: actions/upload-pages-artifact@v3
-        continue-on-error: true
+        if: steps.check.outputs.has_report == 'true'
         with:
           path: docs
 
   pages:
     needs: varredura
+    if: needs.varredura.outputs.has_report == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true      # se o Pages nao estiver ativado, nao quebra a execucao
     environment:
